@@ -46,9 +46,9 @@ O caminho SQLite é relativo ao diretório de execução. O Compose usa volume p
 
 ## Mensageria e testes
 
-O consumidor usa ack manual, prefetch 1 e um escopo de dependências por tentativa. Reconecta após desconexão, com intervalo de três segundos. O contador de tentativas é local à entrega e reinicia após queda do processo. A mensagem rejeitada sem requeue é encaminhada pelo DLX à DLQ.
+O consumidor usa ack manual, prefetch 1 e um escopo de dependências por tentativa. O retry cobre o processamento; falhas de ack/nack sinalizam a recriação da conexão, sem repetir o processamento dentro do mesmo callback. Campos obrigatórios ausentes no JSON são rejeitados. Reconecta após desconexão, com intervalo de três segundos. O contador de tentativas é local à entrega e reinicia após queda do processo. A mensagem rejeitada sem requeue é encaminhada pelo DLX à DLQ.
 
-Os [contratos e a topologia](https://github.com/Gabriel-PereiraL/pb-customer-service/blob/main/docs/contratos.md) e o [roteiro manual](https://github.com/Gabriel-PereiraL/pb-customer-service/blob/main/docs/verificacao-manual.md) ficam centralizados. Testes automatizados não substituem a verificação do broker real.
+Os [contratos e a topologia](https://github.com/Gabriel-PereiraL/pb-customer-service/blob/main/docs/contratos.md) e o [roteiro manual](https://github.com/Gabriel-PereiraL/pb-customer-service/blob/main/docs/verificacao-manual.md) ficam centralizados. A suíte contém testes unitários e de integração local com SQLite em memória, identificados pela categoria Integration. As falhas de ack/nack são simuladas com recursos nativos do .NET, sem broker. Testes automatizados não substituem a verificação do broker real.
 
 ## Limitações
 

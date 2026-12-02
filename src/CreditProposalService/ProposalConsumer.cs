@@ -19,49 +19,7 @@ public sealed class ProposalConsumer(RabbitMq rabbit, IServiceScopeFactory scope
                 var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 channel.ChannelShutdownAsync += (_, _) => { disconnected.TrySetResult(); return Task.CompletedTask; };
                 var consumer = new AsyncEventingBasicConsumer(channel);
-                consumer.ReceivedAsync += async (_, delivery) =>
-                {
-                    try
-                    {
-                        for (var attempt = 0; ; attempt++)
-                        {
-                            try
-                            {
-                                var message = JsonSerializer.Deserialize<ClienteCadastrado>(delivery.Body.Span, RabbitMq.Json)
-                                    ?? throw new InvalidDataException("Evento vazio.");
-                                await using var scope = scopes.CreateAsyncScope();
-                                await scope.ServiceProvider.GetRequiredService<GenerateProposal>().HandleAsync(message, stoppingToken);
-                                await channel.BasicAckAsync(delivery.DeliveryTag, false, stoppingToken);
-                                logger.LogInformation("Evento {MessageId} processado", delivery.BasicProperties.MessageId);
-                                break;
-                            }
-                            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-                            catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException)
-                            {
-                                logger.LogWarning(ex, "Evento {MessageId} inválido; encaminhando para DLQ", delivery.BasicProperties.MessageId);
-                                await channel.BasicNackAsync(delivery.DeliveryTag, false, false, stoppingToken);
-                                break;
-                            }
-                            catch (Exception ex)
-                            {
-                                if (attempt == 3)
-                                {
-                                    logger.LogError(ex, "Evento {MessageId} falhou após 4 tentativas; encaminhando para DLQ", delivery.BasicProperties.MessageId);
-                                    await channel.BasicNackAsync(delivery.DeliveryTag, false, false, stoppingToken);
-                                    break;
-                                }
-                                logger.LogWarning(ex, "Retry {Attempt} do evento {MessageId}", attempt + 1, delivery.BasicProperties.MessageId);
-                                await Task.Delay(TimeSpan.FromSeconds(1 << attempt), stoppingToken);
-                            }
-                        }
-                    }
-                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-                    catch (Exception ex)
-                    {
-                        logger.LogWarning(ex, "Conexão interrompida; entrega sem ack poderá ser reenviada");
-                        disconnected.TrySetResult();
-                    }
-                };
+                consumer.ReceivedAsync += (_, delivery) => HandleDeliveryAsync(channel, disconnected, delivery, stoppingToken);
                 await channel.BasicConsumeAsync(RabbitMq.ProposalQueue, autoAck: false, consumer: consumer, cancellationToken: stoppingToken);
                 logger.LogInformation("Consumindo {Queue}", RabbitMq.ProposalQueue);
                 await disconnected.Task.WaitAsync(stoppingToken);
@@ -70,6 +28,52 @@ public sealed class ProposalConsumer(RabbitMq rabbit, IServiceScopeFactory scope
             catch (Exception ex) { logger.LogWarning(ex, "Consumidor desconectado; reconectando em 3 segundos"); }
             try { await Task.Delay(TimeSpan.FromSeconds(3), stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+        }
+    }
+
+    internal async Task HandleDeliveryAsync(IChannel channel, TaskCompletionSource disconnected,
+        BasicDeliverEventArgs delivery, CancellationToken stoppingToken)
+    {
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var message = JsonSerializer.Deserialize<ClienteCadastrado>(delivery.Body.Span, RabbitMq.Json)
+                        ?? throw new InvalidDataException("Evento vazio.");
+                    await using var scope = scopes.CreateAsyncScope();
+                    await scope.ServiceProvider.GetRequiredService<GenerateProposal>().HandleAsync(message, stoppingToken);
+                    break;
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+                catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException)
+                {
+                    logger.LogWarning(ex, "Evento {MessageId} inválido; encaminhando para DLQ", delivery.BasicProperties.MessageId);
+                    await channel.BasicNackAsync(delivery.DeliveryTag, false, false, stoppingToken);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt == 3)
+                    {
+                        logger.LogError(ex, "Evento {MessageId} falhou após 4 tentativas; encaminhando para DLQ", delivery.BasicProperties.MessageId);
+                        await channel.BasicNackAsync(delivery.DeliveryTag, false, false, stoppingToken);
+                        return;
+                    }
+                    logger.LogWarning(ex, "Retry {Attempt} do evento {MessageId}", attempt + 1, delivery.BasicProperties.MessageId);
+                    await Task.Delay(TimeSpan.FromSeconds(1 << attempt), stoppingToken);
+                }
+            }
+            await channel.BasicAckAsync(delivery.DeliveryTag, false, stoppingToken);
+            logger.LogInformation("Evento {MessageId} processado", delivery.BasicProperties.MessageId);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Falha no envio de ack/nack do evento {MessageId}; recriando conexão; entrega poderá ser reenviada",
+                delivery.BasicProperties.MessageId);
+            disconnected.TrySetResult();
         }
     }
 }

@@ -5,7 +5,10 @@ namespace CreditProposalService;
 
 public sealed class RabbitMq(IConfiguration configuration)
 {
-    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true
+    };
     public const string Exchange = "pb.events";
     public const string DeadExchange = "pb.deadletters";
     public const string ProposalQueue = "pb.proposals";
