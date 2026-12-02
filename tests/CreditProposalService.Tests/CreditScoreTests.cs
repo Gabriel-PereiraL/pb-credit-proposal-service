@@ -24,8 +24,8 @@ public sealed class CreditScoreTests
     public void Simulacao_e_estavel_para_o_mesmo_cliente()
     {
         var id = Guid.Parse("10000000-0000-0000-0000-000000000001");
-        Assert.Equal(CreditScore.Calculate(id), CreditScore.Calculate(id));
-        Assert.InRange(CreditScore.Calculate(id), 0, 1000);
+        Assert.Equal(860, CreditScore.Calculate(id));
+        Assert.Equal(860, CreditScore.Calculate(Guid.Parse(id.ToString())));
     }
 
     [Fact]
