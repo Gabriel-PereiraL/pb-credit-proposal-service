@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CreditProposalService;
 
-public sealed class GenerateProposal(ProposalDb db, RabbitMq rabbit, ILogger<GenerateProposal> logger)
+public sealed class GenerateProposal(ProposalDb db, Func<PropostaGerada, CancellationToken, Task> publish, ILogger<GenerateProposal> logger)
 {
     public async Task HandleAsync(ClienteCadastrado message, CancellationToken cancellationToken)
     {
@@ -22,7 +22,7 @@ public sealed class GenerateProposal(ProposalDb db, RabbitMq rabbit, ILogger<Gen
                 proposal = await db.Proposals.SingleAsync(x => x.ClienteId == message.ClienteId, cancellationToken);
             }
         }
-        await rabbit.PublishAsync("PropostaGerada", proposal.Id,
+        await publish(
             new PropostaGerada(proposal.Id, 1, proposal.Id, proposal.ClienteId, proposal.Score, proposal.Status, proposal.CriadoEm),
             cancellationToken);
         logger.LogInformation("Proposta {PropostaId} do cliente {ClienteId} publicada com score {Score}",
